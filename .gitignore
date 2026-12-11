@@ -1,0 +1,33 @@
+# Gradle & Android Studio build artifacts
+.gradle/
+build/
+app/build/
+*/build/
+.cxx/
+captures/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Local SDK & IDE files
+local.properties
+.idea/
+*.iml
+.vscode/
+
+# Node.js Online Server dependencies & logs
+online-server/node_modules/
+online-server/*.log
+online-server/.env
+
+# Qdrant local storage data
+qdrant/qdrant_storage/
+
+# Agent / OS temp files
+.gemini/
+.kotlin/
+oman/
+.DS_Store
+Thumbs.db
+*.log

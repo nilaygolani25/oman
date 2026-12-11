@@ -1,0 +1,12 @@
+{
+  "name": "oman-online-server",
+  "version": "1.0.0",
+  "description": "Online WebSocket multiplayer server for OMAN Android game",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
