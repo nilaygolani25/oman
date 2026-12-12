@@ -2,65 +2,27 @@ const http = require("http");
 const { WebSocketServer } = require("ws");
 
 const PORT = process.env.PORT || 8080;
+const MAPS = require("./maps.json");
 
 const ARENA_WIDTH = 2800;
 const ARENA_HEIGHT = 1400;
 const PLAYER_HALF_W = 18;
 const PLAYER_HALF_H = 44;
 
-const OBSTACLES = [
-  { x: 0, y: ARENA_HEIGHT - 76, w: ARENA_WIDTH, h: 76 },
-  { x: 0, y: 0, w: 34, h: ARENA_HEIGHT },
-  { x: ARENA_WIDTH - 34, y: 0, w: 34, h: ARENA_HEIGHT },
-  { x: 320, y: ARENA_HEIGHT - 136, w: 260, h: 60 },
-  { x: 2220, y: ARENA_HEIGHT - 136, w: 260, h: 60 },
-  { x: 640, y: ARENA_HEIGHT - 196, w: 32, h: 120 },
-  { x: 1130, y: ARENA_HEIGHT - 206, w: 34, h: 130 },
-  { x: 1636, y: ARENA_HEIGHT - 206, w: 34, h: 130 },
-  { x: 2128, y: ARENA_HEIGHT - 196, w: 32, h: 120 },
-  { x: 860, y: ARENA_HEIGHT - 142, w: 96, h: 66 },
-  { x: 1844, y: ARENA_HEIGHT - 142, w: 96, h: 66 },
-  { x: 1340, y: ARENA_HEIGHT - 156, w: 120, h: 80 },
-  { x: 150, y: 1020, w: 320, h: 28 },
-  { x: 510, y: 820, w: 260, h: 26 },
-  { x: 200, y: 610, w: 250, h: 28 },
-  { x: 390, y: 920, w: 26, h: 100 },
-  { x: 2330, y: 1020, w: 320, h: 28 },
-  { x: 2030, y: 820, w: 260, h: 26 },
-  { x: 2350, y: 610, w: 250, h: 28 },
-  { x: 2384, y: 920, w: 26, h: 100 },
-  { x: 1100, y: 910, w: 600, h: 28 },
-  { x: 1386, y: 810, w: 28, h: 100 },
-  { x: 840, y: 630, w: 280, h: 26 },
-  { x: 1680, y: 630, w: 280, h: 26 },
-  { x: 1260, y: 460, w: 280, h: 26 }
-];
+function normalizeMapId(raw) {
+  return raw && MAPS[raw] ? raw : "CANYON_OUTPOST";
+}
 
-const SPAWN_POINTS = [
-  [160, ARENA_HEIGHT - 140],
-  [2640, ARENA_HEIGHT - 140],
-  [280, 960],
-  [2520, 960],
-  [640, 760],
-  [2160, 760],
-  [1240, 850],
-  [1560, 850]
-];
+function getMapData(mapId) {
+  return MAPS[normalizeMapId(mapId)];
+}
 
-function createInitialPickups() {
-  return [
-    { id: "pk_uzi_1", weapon: "UZI", x: 280, y: 1020 - 22, active: true },
-    { id: "pk_mp40_1", weapon: "MP40", x: 2500, y: 1020 - 22, active: true },
-    { id: "pk_mp5_1", weapon: "MP5", x: 640, y: 820 - 22, active: true },
-    { id: "pk_ak47_1", weapon: "AK47", x: 2160, y: 820 - 22, active: true },
-    { id: "pk_laser_1", weapon: "LASER_GUN", x: 1400, y: 460 - 22, active: true },
-    { id: "pk_fire_1", weapon: "FIRE_GUN", x: 1220, y: 910 - 22, active: true },
-    { id: "pk_knife_1", weapon: "KNIFE", x: 1580, y: 910 - 22, active: true },
-    { id: "pk_ak47_2", weapon: "AK47", x: 980, y: 630 - 22, active: true },
-    { id: "pk_laser_2", weapon: "LASER_GUN", x: 1820, y: 630 - 22, active: true },
-    { id: "pk_mp5_2", weapon: "MP5", x: 760, y: ARENA_HEIGHT - 76 - 22, active: true },
-    { id: "pk_fire_2", weapon: "FIRE_GUN", x: 2020, y: ARENA_HEIGHT - 76 - 22, active: true }
-  ];
+function clonePickups(mapId) {
+  return getMapData(mapId).pickups.map((p) => ({ ...p }));
+}
+
+function cloneBoats(mapId) {
+  return getMapData(mapId).boats.map((b) => ({ ...b, driverId: null, vx: 0 }));
 }
 
 const WEAPONS = {
@@ -70,7 +32,9 @@ const WEAPONS = {
   MP5: { displayName: "MP5 Tactical", damage: 18, cooldownMs: 110, speed: 1040, range: 640, spread: 0.03, pellets: 1 },
   AK47: { displayName: "AK-47 Rifle", damage: 32, cooldownMs: 215, speed: 1160, range: 780, spread: 0.055, pellets: 1 },
   LASER_GUN: { displayName: "Laser Shooter", damage: 38, cooldownMs: 260, speed: 1680, range: 880, spread: 0.0, pellets: 1 },
-  FIRE_GUN: { displayName: "Fire Gun", damage: 8, cooldownMs: 85, speed: 480, range: 290, spread: 0.30, pellets: 3, isFlame: true }
+  FIRE_GUN: { displayName: "Fire Gun", damage: 8, cooldownMs: 85, speed: 480, range: 290, spread: 0.30, pellets: 3, isFlame: true },
+  SNIPER: { displayName: "Sniper Rifle", damage: 78, cooldownMs: 950, speed: 2350, range: 1400, spread: 0.0, pellets: 1 },
+  TOPGOLO: { displayName: "Topgolo Cannon", damage: 72, cooldownMs: 1150, speed: 720, range: 820, spread: 0.02, pellets: 1, isExplosive: true }
 };
 
 const rooms = new Map();
@@ -79,8 +43,9 @@ function overlapsRect(x, y, halfW, halfH, r) {
   return x + halfW > r.x && x - halfW < r.x + r.w && y + halfH > r.y && y - halfH < r.y + r.h;
 }
 
-function pointInsideObstacle(x, y, radius) {
-  for (const r of OBSTACLES) {
+function pointInsideObstacle(x, y, radius, mapId) {
+  const obstacles = getMapData(mapId).obstacles;
+  for (const r of obstacles) {
     const cx = Math.max(r.x, Math.min(x, r.x + r.w));
     const cy = Math.max(r.y, Math.min(y, r.y + r.h));
     const dx = x - cx;
@@ -110,6 +75,7 @@ function buildSnapshot(room) {
     roomCode: room.roomCode,
     roomName: room.roomName,
     hostIp: "ONLINE SERVER",
+    mapId: room.mapId,
     matchMinutes: room.matchMinutes,
     phase: room.phase,
     countdownSec: Math.max(0, Math.ceil(room.countdownMs / 1000)),
@@ -136,7 +102,9 @@ function buildSnapshot(room) {
         slashTimerMs: p.slashTimerMs,
         jetpackFuel: p.jetpackFuel,
         isJetpacking: p.isJetpacking,
-        isGrounded: p.isGrounded
+        isGrounded: p.isGrounded,
+        inWater: Boolean(p.inWater),
+        drivingBoatId: p.drivingBoatId || null
       }))
       .sort((a, b) => b.kills - a.kills),
     projectiles: room.projectiles.map((pr) => ({
@@ -149,6 +117,7 @@ function buildSnapshot(room) {
       vy: pr.vy
     })),
     pickups: room.pickups,
+    boats: room.boats || [],
     killFeed: room.killFeed
   };
 }
@@ -161,11 +130,12 @@ function broadcastRoom(room) {
 }
 
 function pickFarthestSpawn(room, playerId) {
+  const spawns = getMapData(room.mapId).spawns;
   const others = Array.from(room.simPlayers.values()).filter((p) => p.id !== playerId && p.isAlive);
-  if (others.length === 0) return SPAWN_POINTS[Math.floor(Math.random() * SPAWN_POINTS.length)];
-  let best = SPAWN_POINTS[0];
+  if (others.length === 0) return spawns[Math.floor(Math.random() * spawns.length)];
+  let best = spawns[0];
   let bestDist = -1;
-  for (const sp of SPAWN_POINTS) {
+  for (const sp of spawns) {
     let minDist = Infinity;
     for (const o of others) {
       const d = Math.hypot(sp[0] - o.x, sp[1] - o.y);
@@ -185,6 +155,11 @@ function applyDamage(room, victim, damage, killerId, killerName, weaponName) {
   if (victim.hp <= 0) {
     victim.isAlive = false;
     victim.isJetpacking = false;
+    victim.inWater = false;
+    victim.drivingBoatId = null;
+    for (const b of room.boats || []) {
+      if (b.driverId === victim.id) b.driverId = null;
+    }
     victim.deaths += 1;
     victim.respawnMs = 5000;
     victim.burnTicks = 0;
@@ -196,12 +171,44 @@ function applyDamage(room, victim, damage, killerId, killerName, weaponName) {
   }
 }
 
+function performToggleBoat(room, playerId, requestedBoatId) {
+  const p = room.simPlayers.get(playerId);
+  if (!p || !p.isAlive) return;
+  const boats = room.boats || [];
+  if (p.drivingBoatId) {
+    const b = boats.find((x) => x.id === p.drivingBoatId);
+    if (b && b.driverId === playerId) b.driverId = null;
+    p.drivingBoatId = null;
+    p.vy = -260;
+    return;
+  }
+  let target = requestedBoatId
+    ? boats.find((x) => x.id === requestedBoatId)
+    : boats.reduce((best, b) => {
+        if (!best) return b;
+        return Math.hypot(b.x - p.x, b.y - p.y) < Math.hypot(best.x - p.x, best.y - p.y) ? b : best;
+      }, null);
+  if (target && !target.driverId && Math.hypot(target.x - p.x, target.y - p.y) <= 135) {
+    target.driverId = playerId;
+    p.drivingBoatId = target.id;
+    p.x = target.x;
+    p.y = target.y - 34;
+    p.vx = 0;
+    p.vy = 0;
+    p.inWater = false;
+    p.isJetpacking = false;
+    p.isGrounded = true;
+  }
+}
+
 function prepareMatch(room) {
+  const mapData = getMapData(room.mapId);
   room.simPlayers.clear();
   room.projectiles = [];
   room.killFeed = [];
-  room.pickups = createInitialPickups();
-  const shuffled = [...SPAWN_POINTS].sort(() => Math.random() - 0.5);
+  room.pickups = clonePickups(room.mapId);
+  room.boats = cloneBoats(room.mapId);
+  const shuffled = [...mapData.spawns].sort(() => Math.random() - 0.5);
   let idx = 0;
   for (const lp of room.lobbyPlayers.values()) {
     const sp = shuffled[idx % shuffled.length];
@@ -233,16 +240,30 @@ function prepareMatch(room) {
       slashTimerMs: 0,
       jetpackFuel: 100,
       isJetpacking: false,
-      isGrounded: false
+      isGrounded: false,
+      inWater: false,
+      drivingBoatId: null,
+      lastLavaTickMs: 0
     });
   }
   room.matchMs = room.matchMinutes * 60000;
 }
 
 function stepRoom(room, now, dtMs, dtSec) {
+  const mapData = getMapData(room.mapId);
+  const obstacles = mapData.obstacles;
+  const waterZones = mapData.waterZones || [];
+  const lavaZones = mapData.lavaZones || [];
+  const boats = room.boats || [];
   const moveSpeed = 300;
+  const swimSpeed = 235;
+  const boatSpeed = 390;
   const gravity = 860;
   const jetpackAccel = 1650;
+
+  for (const b of boats) {
+    if (!b.driverId) b.vx = 0;
+  }
 
   for (const p of room.simPlayers.values()) {
     if (p.slashTimerMs > 0) p.slashTimerMs = Math.max(0, p.slashTimerMs - dtMs);
@@ -258,6 +279,9 @@ function stepRoom(room, now, dtMs, dtSec) {
         p.jetpackFuel = 100;
         p.isJetpacking = false;
         p.isAlive = true;
+        p.inWater = false;
+        p.drivingBoatId = null;
+        p.lastLavaTickMs = 0;
         p.respawnMs = 0;
         p.burnTicks = 0;
       }
@@ -273,48 +297,122 @@ function stepRoom(room, now, dtMs, dtSec) {
 
     const input = room.inputs.get(p.id) || { moveX: 0, moveY: 0, aimAngle: 0, firing: false };
     p.angle = input.aimAngle;
-    p.facingRight = Math.cos(p.angle) >= 0;
+    const cosAim = Math.cos(p.angle);
+    if (Math.abs(cosAim) > 0.14) p.facingRight = cosAim > 0;
 
-    p.vx = Math.abs(input.moveX) > 0.08 ? Math.max(-1, Math.min(1, input.moveX)) * moveSpeed : 0;
-
-    const wantsFly = input.moveY < -0.25;
-    if (wantsFly && p.jetpackFuel > 0) {
-      const thrustScale = Math.max(0.35, Math.min(1, -input.moveY));
-      p.vy = Math.max(-420, p.vy - jetpackAccel * thrustScale * dtSec);
-      p.isJetpacking = true;
-      p.jetpackFuel = Math.max(0, p.jetpackFuel - 24 * dtSec);
-    } else {
+    const drivenBoat = p.drivingBoatId ? boats.find((b) => b.id === p.drivingBoatId) : null;
+    if (drivenBoat && input.moveY < -0.58) {
+      drivenBoat.driverId = null;
+      drivenBoat.vx = 0;
+      p.drivingBoatId = null;
+      p.vy = -330;
+      p.isGrounded = false;
+    } else if (drivenBoat) {
+      drivenBoat.vx = Math.abs(input.moveX) > 0.08 ? Math.max(-1, Math.min(1, input.moveX)) * boatSpeed : 0;
+      drivenBoat.x = Math.max(drivenBoat.minX, Math.min(drivenBoat.maxX, drivenBoat.x + drivenBoat.vx * dtSec));
+      if (Math.abs(drivenBoat.vx) > 8) drivenBoat.facingRight = drivenBoat.vx > 0;
+      p.x = drivenBoat.x;
+      p.y = drivenBoat.y - 34;
+      p.vx = drivenBoat.vx;
+      p.vy = 0;
+      p.isGrounded = true;
       p.isJetpacking = false;
-      p.vy = Math.min(640, p.vy + gravity * dtSec);
-      const regen = p.isGrounded ? 50 : 18;
-      p.jetpackFuel = Math.min(100, p.jetpackFuel + regen * dtSec);
-    }
+      p.inWater = false;
+      p.jetpackFuel = Math.min(100, p.jetpackFuel + 55 * dtSec);
+    } else {
+      if (p.drivingBoatId) p.drivingBoatId = null;
 
-    const nextX = Math.max(34 + PLAYER_HALF_W, Math.min(ARENA_WIDTH - 34 - PLAYER_HALF_W, p.x + p.vx * dtSec));
-    let blockedX = false;
-    for (const r of OBSTACLES) {
-      if (overlapsRect(nextX, p.y, PLAYER_HALF_W, PLAYER_HALF_H, r)) {
-        blockedX = true;
-        break;
-      }
-    }
-    if (!blockedX) p.x = nextX;
+      const waterZone = waterZones.find((wz) =>
+        p.x + PLAYER_HALF_W > wz.x &&
+        p.x - PLAYER_HALF_W < wz.x + wz.w &&
+        p.y + 12 > wz.y &&
+        p.y - PLAYER_HALF_H < wz.y + wz.h
+      );
+      p.inWater = Boolean(waterZone);
 
-    let resolvedY = Math.max(PLAYER_HALF_H + 16, Math.min(ARENA_HEIGHT - 76 - PLAYER_HALF_H, p.y + p.vy * dtSec));
-    let landed = false;
-    for (const r of OBSTACLES) {
-      if (overlapsRect(p.x, resolvedY, PLAYER_HALF_W, PLAYER_HALF_H, r)) {
-        if (p.vy >= 0) {
-          resolvedY = r.y - PLAYER_HALF_H;
-          landed = true;
+      if (waterZone) {
+        p.vx = Math.abs(input.moveX) > 0.08 ? Math.max(-1, Math.min(1, input.moveX)) * swimSpeed : 0;
+        const nearSurface = p.y <= waterZone.y + 18;
+        if (input.moveY < -0.55 && nearSurface && p.jetpackFuel > 5) {
+          p.vy = -400;
+          p.isJetpacking = true;
+          p.jetpackFuel = Math.max(0, p.jetpackFuel - 20 * dtSec);
+        } else if (input.moveY < -0.20) {
+          p.vy = -255 * Math.max(0.4, Math.min(1, -input.moveY));
+          p.isJetpacking = false;
+          p.jetpackFuel = Math.min(100, p.jetpackFuel + 28 * dtSec);
+        } else if (input.moveY > 0.25) {
+          p.vy = 225 * Math.max(0.4, Math.min(1, input.moveY));
+          p.isJetpacking = false;
+          p.jetpackFuel = Math.min(100, p.jetpackFuel + 28 * dtSec);
         } else {
-          resolvedY = r.y + r.h + PLAYER_HALF_H;
+          p.isJetpacking = false;
+          const targetSink = p.y < waterZone.y + 22 ? 15 : -65;
+          p.vy += (targetSink - p.vy) * Math.max(0, Math.min(1, 3.5 * dtSec));
+          p.jetpackFuel = Math.min(100, p.jetpackFuel + 32 * dtSec);
         }
-        p.vy = 0;
+      } else {
+        p.vx = Math.abs(input.moveX) > 0.08 ? Math.max(-1, Math.min(1, input.moveX)) * moveSpeed : 0;
+        const wantsFly = input.moveY < -0.25;
+        if (wantsFly && p.jetpackFuel > 0) {
+          const thrustScale = Math.max(0.35, Math.min(1, -input.moveY));
+          p.vy = Math.max(-420, p.vy - jetpackAccel * thrustScale * dtSec);
+          p.isJetpacking = true;
+          p.jetpackFuel = Math.max(0, p.jetpackFuel - 24 * dtSec);
+        } else {
+          p.isJetpacking = false;
+          p.vy = Math.min(640, p.vy + gravity * dtSec);
+          const regen = p.isGrounded ? 50 : 18;
+          p.jetpackFuel = Math.min(100, p.jetpackFuel + regen * dtSec);
+        }
+      }
+
+      const nextX = Math.max(34 + PLAYER_HALF_W, Math.min(ARENA_WIDTH - 34 - PLAYER_HALF_W, p.x + p.vx * dtSec));
+      let blockedX = false;
+      for (const r of obstacles) {
+        if (overlapsRect(nextX, p.y, PLAYER_HALF_W, PLAYER_HALF_H, r)) {
+          blockedX = true;
+          break;
+        }
+      }
+      if (!blockedX) p.x = nextX;
+
+      let resolvedY = Math.max(PLAYER_HALF_H + 16, Math.min(ARENA_HEIGHT - 76 - PLAYER_HALF_H, p.y + p.vy * dtSec));
+      let landed = false;
+      for (const r of obstacles) {
+        if (overlapsRect(p.x, resolvedY, PLAYER_HALF_W, PLAYER_HALF_H, r)) {
+          if (p.vy >= 0) {
+            resolvedY = r.y - PLAYER_HALF_H;
+            landed = true;
+          } else {
+            resolvedY = r.y + r.h + PLAYER_HALF_H;
+          }
+          p.vy = 0;
+        }
+      }
+      if (p.vy >= 0) {
+        for (const boat of boats) {
+          const deckTop = boat.y - 6;
+          if (Math.abs(p.x - boat.x) <= 78 && p.y + PLAYER_HALF_H <= deckTop + 18 && resolvedY + PLAYER_HALF_H >= deckTop) {
+            resolvedY = deckTop - PLAYER_HALF_H;
+            p.vy = 0;
+            landed = true;
+            break;
+          }
+        }
+      }
+      p.y = resolvedY;
+      p.isGrounded = landed;
+    }
+
+    if (lavaZones.some((lv) => overlapsRect(p.x, p.y, PLAYER_HALF_W, PLAYER_HALF_H, lv))) {
+      p.vy = -340;
+      if (now - p.lastLavaTickMs >= 450) {
+        p.lastLavaTickMs = now;
+        applyDamage(room, p, 22, "lava_env", "Lava Pit", "Molten Lava");
+        if (!p.isAlive) continue;
       }
     }
-    p.y = resolvedY;
-    p.isGrounded = landed;
 
     const w = WEAPONS[p.weapon] || WEAPONS.AK47;
     if (input.firing && now - p.lastFireMs >= w.cooldownMs) {
@@ -347,9 +445,23 @@ function stepRoom(room, now, dtMs, dtSec) {
             traveled: 0
           });
         }
-        if (p.weapon === "AK47" || p.weapon === "LASER_GUN") {
-          p.x = Math.max(40, Math.min(ARENA_WIDTH - 40, p.x - Math.cos(p.angle) * 3.5));
+        if (p.weapon === "AK47" || p.weapon === "LASER_GUN" || p.weapon === "SNIPER" || p.weapon === "TOPGOLO") {
+          const push = (w.isExplosive || p.weapon === "SNIPER") ? 6.5 : 3.5;
+          p.x = Math.max(40, Math.min(ARENA_WIDTH - 40, p.x - Math.cos(p.angle) * push));
         }
+      }
+    }
+  }
+
+  function applyExplosion(pr, w) {
+    const blastRadius = 140;
+    for (const t of room.simPlayers.values()) {
+      if (t.id === pr.ownerId || !t.isAlive) continue;
+      const dist = Math.hypot(t.x - pr.x, t.y - pr.y);
+      if (dist <= blastRadius) {
+        const factor = Math.max(0.35, Math.min(1, 1 - dist / (blastRadius + 25)));
+        const dmg = Math.max(18, Math.floor(w.damage * factor));
+        applyDamage(room, t, dmg, pr.ownerId, pr.ownerName, w.displayName);
       }
     }
   }
@@ -362,18 +474,26 @@ function stepRoom(room, now, dtMs, dtSec) {
     pr.x += sx;
     pr.y += sy;
     pr.traveled += Math.hypot(sx, sy);
-    if (pr.traveled >= w.range || pointInsideObstacle(pr.x, pr.y, 5)) continue;
+    if (pr.traveled >= w.range || pointInsideObstacle(pr.x, pr.y, w.isExplosive ? 10 : 5, room.mapId)) {
+      if (w.isExplosive) applyExplosion(pr, w);
+      continue;
+    }
 
     let hit = false;
+    const pad = w.isExplosive ? 14 : 8;
     for (const t of room.simPlayers.values()) {
       if (t.id === pr.ownerId || !t.isAlive) continue;
-      if (Math.abs(pr.x - t.x) <= PLAYER_HALF_W + 8 && Math.abs(pr.y - t.y) <= PLAYER_HALF_H + 6) {
-        applyDamage(room, t, w.damage, pr.ownerId, pr.ownerName, w.displayName);
-        if (w.isFlame && t.isAlive) {
-          t.burnTicks = 2;
-          t.burnOwnerId = pr.ownerId;
-          t.burnOwnerName = pr.ownerName;
-          t.lastBurnTickMs = now;
+      if (Math.abs(pr.x - t.x) <= PLAYER_HALF_W + pad && Math.abs(pr.y - t.y) <= PLAYER_HALF_H + pad) {
+        if (w.isExplosive) {
+          applyExplosion(pr, w);
+        } else {
+          applyDamage(room, t, w.damage, pr.ownerId, pr.ownerName, w.displayName);
+          if (w.isFlame && t.isAlive) {
+            t.burnTicks = 2;
+            t.burnOwnerId = pr.ownerId;
+            t.burnOwnerName = pr.ownerName;
+            t.lastBurnTickMs = now;
+          }
         }
         hit = true;
         break;
@@ -408,9 +528,11 @@ wss.on("connection", (ws) => {
         const code = generateRoomCode();
         const rName = (msg.roomName || "OMAN ONLINE").trim().slice(0, 22) || "OMAN ONLINE";
         const mins = Math.max(1, Math.min(60, Number(msg.matchMinutes) || 5));
+        const mapId = normalizeMapId(msg.mapId);
         const room = {
           roomCode: code,
           roomName: rName,
+          mapId,
           matchMinutes: mins,
           phase: "LOBBY",
           countdownMs: 0,
@@ -420,7 +542,8 @@ wss.on("connection", (ws) => {
           simPlayers: new Map(),
           inputs: new Map(),
           projectiles: [],
-          pickups: createInitialPickups(),
+          pickups: clonePickups(mapId),
+          boats: cloneBoats(mapId),
           killFeed: [],
           lastTickMs: Date.now()
         };
@@ -521,6 +644,12 @@ wss.on("connection", (ws) => {
         }
         break;
       }
+      case "TOGGLE_BOAT": {
+        const room = rooms.get(activeRoomCode);
+        if (!room || room.phase !== "PLAYING") return;
+        performToggleBoat(room, msg.id, msg.boatId || null);
+        break;
+      }
       case "INPUT": {
         const room = rooms.get(activeRoomCode);
         if (!room) return;
@@ -543,6 +672,9 @@ wss.on("connection", (ws) => {
     room.lobbyPlayers.delete(activePlayerId);
     room.simPlayers.delete(activePlayerId);
     room.inputs.delete(activePlayerId);
+    for (const b of room.boats || []) {
+      if (b.driverId === activePlayerId) b.driverId = null;
+    }
     if (room.lobbyPlayers.size === 0) {
       rooms.delete(activeRoomCode);
     } else {
