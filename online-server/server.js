@@ -104,7 +104,8 @@ function buildSnapshot(room) {
         isJetpacking: p.isJetpacking,
         isGrounded: p.isGrounded,
         inWater: Boolean(p.inWater),
-        drivingBoatId: p.drivingBoatId || null
+        drivingBoatId: p.drivingBoatId || null,
+        shotSeq: p.shotSeq || 0
       }))
       .sort((a, b) => b.kills - a.kills),
     projectiles: room.projectiles.map((pr) => ({
@@ -243,7 +244,8 @@ function prepareMatch(room) {
       isGrounded: false,
       inWater: false,
       drivingBoatId: null,
-      lastLavaTickMs: 0
+      lastLavaTickMs: 0,
+      shotSeq: 0
     });
   }
   room.matchMs = room.matchMinutes * 60000;
@@ -417,6 +419,7 @@ function stepRoom(room, now, dtMs, dtSec) {
     const w = WEAPONS[p.weapon] || WEAPONS.AK47;
     if (input.firing && now - p.lastFireMs >= w.cooldownMs) {
       p.lastFireMs = now;
+      p.shotSeq = (p.shotSeq || 0) + 1;
       if (w.isMelee) {
         p.slashTimerMs = 190;
         for (const t of room.simPlayers.values()) {
