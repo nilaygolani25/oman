@@ -6,8 +6,8 @@ const MAPS = require("./maps.json");
 
 const ARENA_WIDTH = 2800;
 const ARENA_HEIGHT = 1400;
-const PLAYER_HALF_W = 18;
-const PLAYER_HALF_H = 44;
+const PLAYER_HALF_W = 14;
+const PLAYER_HALF_H = 34;
 
 function normalizeMapId(raw) {
   return raw && MAPS[raw] ? raw : "CANYON_OUTPOST";
@@ -103,6 +103,7 @@ function buildSnapshot(room) {
         jetpackFuel: p.jetpackFuel,
         isJetpacking: p.isJetpacking,
         isGrounded: p.isGrounded,
+        isCrouching: Boolean(p.isCrouching),
         inWater: Boolean(p.inWater),
         drivingBoatId: p.drivingBoatId || null,
         shotSeq: p.shotSeq || 0
@@ -242,6 +243,7 @@ function prepareMatch(room) {
       jetpackFuel: 100,
       isJetpacking: false,
       isGrounded: false,
+      isCrouching: false,
       inWater: false,
       drivingBoatId: null,
       lastLavaTickMs: 0,
@@ -371,18 +373,40 @@ function stepRoom(room, now, dtMs, dtSec) {
 
       const nextX = Math.max(34 + PLAYER_HALF_W, Math.min(ARENA_WIDTH - 34 - PLAYER_HALF_W, p.x + p.vx * dtSec));
       let blockedX = false;
+      let stepUpY = null;
       for (const r of obstacles) {
+        if (r.isOneWay) continue;
         if (overlapsRect(nextX, p.y, PLAYER_HALF_W, PLAYER_HALF_H, r)) {
+          const footY = p.y + PLAYER_HALF_H;
+          const stepDelta = footY - r.y;
+          if (p.isGrounded && stepDelta > 0 && stepDelta <= 30) {
+            const candY = r.y - PLAYER_HALF_H;
+            const clearAbove = !obstacles.some((o) => !o.isOneWay && overlapsRect(nextX, candY, PLAYER_HALF_W, PLAYER_HALF_H, o));
+            if (clearAbove) {
+              stepUpY = stepUpY === null ? candY : Math.min(stepUpY, candY);
+              continue;
+            }
+          }
           blockedX = true;
           break;
         }
       }
-      if (!blockedX) p.x = nextX;
+      if (!blockedX) {
+        p.x = nextX;
+        if (stepUpY !== null) p.y = stepUpY;
+      }
 
+      const prevFootY = p.y + PLAYER_HALF_H;
       let resolvedY = Math.max(PLAYER_HALF_H + 16, Math.min(ARENA_HEIGHT - 76 - PLAYER_HALF_H, p.y + p.vy * dtSec));
       let landed = false;
       for (const r of obstacles) {
-        if (overlapsRect(p.x, resolvedY, PLAYER_HALF_W, PLAYER_HALF_H, r)) {
+        if (r.isOneWay) {
+          if (p.vy >= 0 && p.x + PLAYER_HALF_W > r.x && p.x - PLAYER_HALF_W < r.x + r.w && prevFootY <= r.y + 14 && resolvedY + PLAYER_HALF_H >= r.y) {
+            resolvedY = r.y - PLAYER_HALF_H;
+            p.vy = 0;
+            landed = true;
+          }
+        } else if (overlapsRect(p.x, resolvedY, PLAYER_HALF_W, PLAYER_HALF_H, r)) {
           if (p.vy >= 0) {
             resolvedY = r.y - PLAYER_HALF_H;
             landed = true;
@@ -405,6 +429,7 @@ function stepRoom(room, now, dtMs, dtSec) {
       }
       p.y = resolvedY;
       p.isGrounded = landed;
+      p.isCrouching = landed && !p.inWater && input.moveY > 0.42;
     }
 
     if (lavaZones.some((lv) => overlapsRect(p.x, p.y, PLAYER_HALF_W, PLAYER_HALF_H, lv))) {
